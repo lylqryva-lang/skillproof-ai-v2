@@ -8,9 +8,8 @@ SkillProof AI — təqdimat üçün təmiz demo baza.
 Bütün şəxslər, şirkət və CV-lər UYDURMADIR. E-maillər @example.com
 domenindədir, ona görə heç bir real şəxsə məktub getmir.
 
-Demo girişləri (şifrə hamısı üçün: Demo2026!)
-    HR:        hr@example.com
-    Namizəd:   murad@example.com   (canlı test göstərmək üçün hazır test)
+Hər hesab üçün ayrıca təsadüfi şifrə yaradılır və yalnız
+demo_logins.txt faylına yazılır (bu fayl GitHub-a yüklənmir).
 """
 
 import argparse
@@ -24,7 +23,16 @@ from datetime import datetime, timedelta, timezone
 
 import bcrypt
 
-DEMO_PASSWORD = "Demo2026!"
+LOGINS_FILE = "demo_logins.txt"
+
+
+def new_password():
+    """Hər hesab üçün ayrıca, güclü təsadüfi şifrə."""
+    return secrets.token_urlsafe(9)
+
+
+def hash_password(password):
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
 
 
 # =====================================================
@@ -371,22 +379,30 @@ def seed(db_path):
 
     _ensure_extra_schema(conn)
 
-    password = bcrypt.hashpw(DEMO_PASSWORD.encode(), bcrypt.gensalt()).decode()
+    logins = []
+
+    company_code = "SP-" + secrets.token_hex(3).upper()
 
     company_id = conn.execute(
         "INSERT INTO companies (name, code) VALUES (?, ?)",
-        ("Nova Tech MMC", "SP-DEMO01")
+        ("Nova Tech MMC", company_code)
     ).lastrowid
+
+    hr_password = new_password()
+    logins.append(("HR (Nova Tech MMC)", "hr@example.com", hr_password))
 
     hr_id = conn.execute("""
         INSERT INTO users (name, email, password, role, company_id, status)
         VALUES (?, ?, ?, 'HR', ?, 'active')
-    """, ("Günay Məmmədova", "hr@example.com", password, company_id)).lastrowid
+    """, ("Günay Məmmədova", "hr@example.com", hash_password(hr_password), company_id)).lastrowid
+
+    rauf_password = new_password()
+    logins.append(("HR — təsdiq gözləyir", "rauf.hr@example.com", rauf_password))
 
     conn.execute("""
         INSERT INTO users (name, email, password, role, company_id, status)
         VALUES (?, ?, ?, 'HR', ?, 'pending')
-    """, ("Rauf Əliyev", "rauf.hr@example.com", password, company_id))
+    """, ("Rauf Əliyev", "rauf.hr@example.com", hash_password(rauf_password), company_id))
 
     vacancies = {
         "data": conn.execute("""
@@ -409,10 +425,13 @@ def seed(db_path):
 
     for cand in CANDIDATES:
 
+        cand_password = new_password()
+        logins.append((f"Namizəd — {cand['name']}", cand["email"], cand_password))
+
         user_id = conn.execute("""
             INSERT INTO users (name, email, password, role, status)
             VALUES (?, ?, ?, 'Namizəd', 'active')
-        """, (cand["name"], cand["email"], password)).lastrowid
+        """, (cand["name"], cand["email"], hash_password(cand_password))).lastrowid
 
         candidate_id = conn.execute("""
             INSERT INTO candidates (name, email, vacancy_id, company_id, user_id, consent_at)
@@ -488,6 +507,8 @@ def seed(db_path):
     conn.commit()
     conn.close()
 
+    return logins, company_code
+
 
 def _ensure_extra_schema(conn):
     """app.py ilk açılanda yaradılan sütun və cədvəllər."""
@@ -523,7 +544,14 @@ if __name__ == "__main__":
         shutil.move(args.path, backup)
         print(f"Köhnə baza saxlanıldı: {backup}")
 
-    seed(args.path)
+    logins, company_code = seed(args.path)
+
+    with open(LOGINS_FILE, "w", encoding="utf-8") as file:
+        file.write("SkillProof AI — demo hesabları (GİZLİ: heç yerə yükləməyin)\n")
+        file.write(f"Baza: {args.path}\n")
+        file.write(f"Şirkət kodu: {company_code}\n\n")
+        for role, email, password in logins:
+            file.write(f"{role}\n  E-mail: {email}\n  Şifrə:  {password}\n\n")
+
     print(f"Demo baza hazırdır: {args.path}")
-    print(f"HR girişi: hr@example.com / {DEMO_PASSWORD}")
-    print(f"Canlı test üçün namizəd: murad@example.com / {DEMO_PASSWORD}")
+    print(f"Hesablar və şifrələr: {LOGINS_FILE} (bu fayl GitHub-a yüklənmir)")

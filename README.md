@@ -21,11 +21,7 @@ Paketdə uydurma məlumatlarla hazır baza var: `skillproof_demo.db` və `upload
 1. `.env` faylında `DB_PATH=skillproof_demo.db` yazın.
 2. `streamlit run app.py`
 
-| Rol | E-mail | Şifrə |
-|---|---|---|
-| HR (Nova Tech MMC) | hr@example.com | Demo2026! |
-| Namizəd — canlı test üçün | murad@example.com | Demo2026! |
-| Təsdiq gözləyən HR | rauf.hr@example.com | Demo2026! |
+Hər demo hesabın öz təsadüfi şifrəsi var. Hesablar və şifrələr yalnız sizin kompüterinizdəki `demo_logins.txt` faylındadır. Bu fayl GitHub-a yüklənmir, onu heç kimlə paylaşmayın.
 
 Demoda göstərilə bilən hallar:
 - **Nigar** — 9/10 düzgün, 1 dəfə kənara baxıb və 1 dəfə danışıb. Etibarlılıq 89%, yekun bal 80%: HR qərarını gözləyir.
@@ -36,7 +32,7 @@ Demoda göstərilə bilən hallar:
 - **Elvin** — CV uyğunluğu 42%-dir, ona görə test göndərilmir.
 - **Komanda** bölməsində Rauf-un qoşulma sorğusu təsdiq gözləyir.
 
-Demo bazanı sıfırdan yaratmaq üçün: `python seed_demo.py --path skillproof_demo.db`
+Demo bazanı sıfırdan yaratmaq üçün: `python seed_demo.py --path skillproof_demo.db`. Bu əmr bütün şifrələri yeniləyir və onları `demo_logins.txt`-ə yazır.
 
 ## Test qaydaları (TestGorilla tipli monitorinq)
 

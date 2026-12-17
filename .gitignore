@@ -17,3 +17,6 @@ uploads/*
 reports/
 # Ehtiyat bazalar
 skillproof_backup_*.db
+
+# Demo hesabların şifrələri (gizli)
+demo_logins.txt
