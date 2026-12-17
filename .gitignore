@@ -1,0 +1,16 @@
+# API keys
+.env
+
+# Python
+__pycache__/
+*.pyc
+
+# Virtual environment
+venv/
+
+# Database
+skillproof.db
+
+# Uploaded files
+uploads/
+reports/
