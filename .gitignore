@@ -11,6 +11,9 @@ venv/
 # Database
 skillproof.db
 
-# Uploaded files
-uploads/
+# Uploaded files (demo CV-lər GitHub-a getsin)
+uploads/*
+!uploads/demo_cv_*.pdf
 reports/
+# Ehtiyat bazalar
+skillproof_backup_*.db

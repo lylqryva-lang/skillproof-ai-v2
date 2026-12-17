@@ -1,12 +1,15 @@
-
+import os
 import sqlite3
 import secrets
 
+# Bazanın yerini .env faylında DB_PATH ilə dəyişmək olar
+# (məs. serverdə daimi diskə: DB_PATH=/data/skillproof.db).
 DB_NAME = "skillproof.db"
 
 
 def get_connection():
-    conn = sqlite3.connect(DB_NAME)
+    # .env app.py-də yükləndikdən sonra oxunsun deyə hər dəfə yoxlanılır
+    conn = sqlite3.connect(os.getenv("DB_PATH", DB_NAME))
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
@@ -87,24 +90,6 @@ def create_tables():
         )
     """)
 
-    # YENİ: Ətraflı analiz tarixçəsi
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS candidate_analyses (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            candidate_id INTEGER NOT NULL,
-            vacancy_id INTEGER,
-            required_skills TEXT,
-            detected_skills TEXT,
-            matched_skills TEXT,
-            missing_skills TEXT,
-            score INTEGER DEFAULT 0,
-            summary TEXT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (candidate_id) REFERENCES candidates(id),
-            FOREIGN KEY (vacancy_id) REFERENCES vacancies(id)
-        )
-    """)
-
     # Köhnə bazaya yeni sütunların əlavə olunması
     migrations = {
         "users": [
@@ -136,17 +121,6 @@ def create_tables():
                     f"ALTER TABLE {table} "
                     f"ADD COLUMN {column_name} {column_type}"
                 )
-
-    # Axtarışları sürətləndirmək üçün indekslər
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_analyses_candidate
-        ON candidate_analyses(candidate_id, id)
-    """)
-
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_analyses_vacancy
-        ON candidate_analyses(vacancy_id)
-    """)
 
     conn.commit()
 

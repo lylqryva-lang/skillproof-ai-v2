@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+<meta charset="utf-8">
+<title>SkillProof test monitorinqi</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    font-family: 'Plus Jakarta Sans', -apple-system, 'Segoe UI', sans-serif;
+    color: #0F172A;
+  }
+  .bar {
+    display: flex;
+    gap: 16px;
+    align-items: center;
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 14px;
+    padding: 12px 14px;
+    box-shadow: 0 4px 16px rgba(15,23,42,.06);
+  }
+  .cam {
+    position: relative;
+    width: 168px;
+    height: 126px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #0F172A;
+    flex: 0 0 auto;
+  }
+  .cam video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+  .cam .rec {
+    position: absolute;
+    top: 6px; left: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #fff;
+    background: rgba(220,38,38,.9);
+    border-radius: 6px;
+    padding: 2px 6px;
+  }
+  .cam .off {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    color: #CBD5E1;
+    font-size: 12px;
+    padding: 8px;
+  }
+  .info { flex: 1 1 auto; min-width: 0; }
+  .timer {
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+  .timer.low { color: #DC2626; }
+  .label { font-size: 12px; color: #64748B; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .chip {
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 999px;
+    padding: 3px 10px;
+    background: #F1F5F9;
+    color: #334155;
+  }
+  .chip.ok { background: #DCFCE7; color: #166534; }
+  .chip.bad { background: #FEE2E2; color: #991B1B; }
+  .chip.warn { background: #FEF3C7; color: #92400E; }
+  .msg {
+    margin-top: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #B45309;
+    min-height: 18px;
+  }
+  button {
+    margin-top: 8px;
+    font: inherit;
+    font-weight: 600;
+    font-size: 13px;
+    border: none;
+    border-radius: 8px;
+    padding: 6px 12px;
+    background: #4F46E5;
+    color: #fff;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div class="bar" id="bar">
+  <div class="cam">
+    <video id="video" autoplay muted playsinline></video>
+    <span class="rec" id="rec" style="display:none">● REC</span>
+    <div class="off" id="camOff">Kamera açılır…</div>
+  </div>
+  <div class="info">
+    <div class="label">Qalan vaxt</div>
+    <div class="timer" id="timer">--:--</div>
+    <div class="chips">
+      <span class="chip" id="chipCam">Kamera: gözlənilir</span>
+      <span class="chip" id="chipAi">AI monitorinq: yüklənir</span>
+      <span class="chip" id="chipEvents">Pozuntu: 0</span>
+    </div>
+    <div class="msg" id="msg"></div>
+    <button id="retry" style="display:none">Kameranı yenidən yoxla</button>
+  </div>
+</div>
+
+<script type="module">
+// =====================================================
+// Streamlit komponent protokolu (npm-siz, birbaşa postMessage)
+// =====================================================
+function sendToStreamlit(type, data) {
+  window.parent.postMessage(
+    Object.assign({ isStreamlitMessage: true, type: type }, data || {}),
+    "*"
+  );
+}
+
+function setFrameHeight() {
+  sendToStreamlit("streamlit:setFrameHeight", {
+    height: document.getElementById("bar").offsetHeight + 4
+  });
+}
+
+// =====================================================
+// Vəziyyət
+// =====================================================
+const state = {
+  seq: 0,
+  camera: "pending",       // pending | ok | denied | error
+  monitor: "loading",      // loading | ok | unavailable
+  events: { look_away: 0, talking: 0, no_face: 0, multi_face: 0, copy_paste: 0 },
+  snapshots: [],
+  violation: null,         // tab_hidden | window_blur
+  timeout: false,
+};
+
+let args = null;
+let initialized = false;
+let deadlineLocal = null;
+let armed = false;         // səhifədən çıxma nəzarəti aktivdir
+let finished = false;
+
+const MAX_SNAPSHOTS = 6;
+
+const el = (id) => document.getElementById(id);
+
+function publish() {
+  state.seq += 1;
+  sendToStreamlit("streamlit:setComponentValue", {
+    value: JSON.parse(JSON.stringify(state)),
+    dataType: "json"
+  });
+}
+
+function showMsg(text) {
+  el("msg").textContent = text || "";
+  setFrameHeight();
+}
+
+function setChip(id, text, cls) {
+  const c = el(id);
+  c.textContent = text;
+  c.className = "chip" + (cls ? " " + cls : "");
+}
+
+function totalEvents() {
+  const e = state.events;
+  return e.look_away + e.talking + e.no_face + e.multi_face;
+}
+
+function refreshChips() {
+  setChip(
+    "chipCam",
+    state.camera === "ok" ? "Kamera: aktiv" :
+    state.camera === "denied" ? "Kamera: icazə yoxdur" :
+    state.camera === "error" ? "Kamera: tapılmadı" : "Kamera: gözlənilir",
+    state.camera === "ok" ? "ok" : (state.camera === "pending" ? "" : "bad")
+  );
+  setChip(
+    "chipAi",
+    state.monitor === "ok" ? "AI monitorinq: aktiv" :
+    state.monitor === "unavailable" ? "AI monitorinq: əlçatan deyil" : "AI monitorinq: yüklənir",
+    state.monitor === "ok" ? "ok" : (state.monitor === "unavailable" ? "warn" : "")
+  );
+  const n = totalEvents();
+  setChip("chipEvents", "Pozuntu: " + n, n === 0 ? "ok" : (n < 3 ? "warn" : "bad"));
+}
+
+// =====================================================
+// Snapshot (HR üçün sübut)
+// =====================================================
+function takeSnapshot(reason) {
+  if (state.snapshots.length >= MAX_SNAPSHOTS) return;
+  const v = el("video");
+  if (!v.videoWidth) return;
+  const c = document.createElement("canvas");
+  c.width = 240;
+  c.height = 180;
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  state.snapshots.push({
+    reason: reason,
+    at: new Date().toISOString(),
+    image: c.toDataURL("image/jpeg", 0.6)
+  });
+}
+
+const EVENT_TEXT = {
+  look_away: "⚠️ Ekrandan kənara baxdığınız aşkarlandı.",
+  talking: "⚠️ Danışıq aşkarlandı.",
+  no_face: "⚠️ Üzünüz kamerada görünmür.",
+  multi_face: "⚠️ Kamerada birdən çox şəxs aşkarlandı.",
+};
+
+function recordEvent(kind) {
+  if (finished) return;
+  state.events[kind] += 1;
+  takeSnapshot(kind);
+  refreshChips();
+  showMsg(EVENT_TEXT[kind] + " Bu, nəticənizə təsir edir.");
+  publish();
+}
+
+// =====================================================
+// Səhifədən çıxma nəzarəti
+// =====================================================
+function violate(kind) {
+  if (finished || !armed || state.violation) return;
+  state.violation = kind;
+  finished = true;
+  showMsg("⛔ Test səhifəsini tərk etdiniz. Testdən kənarlaşdırıldınız.");
+  publish();
+}
+
+function armLeaveDetection() {
+  const P = window.parent;
+  const pd = P.document;
+
+  pd.addEventListener("visibilitychange", () => {
+    if (pd.visibilityState === "hidden") violate("tab_hidden");
+  });
+
+  let blurTimer = null;
+  P.addEventListener("blur", () => {
+    clearTimeout(blurTimer);
+    // Fokus səhifə daxilindəki iframe-ə keçəndə də blur olur,
+    // ona görə qısa gözləyib sənədin fokusda olub-olmadığını yoxlayırıq.
+    blurTimer = setTimeout(() => {
+      if (!pd.hasFocus()) violate("window_blur");
+    }, 1500);
+  });
+  P.addEventListener("focus", () => clearTimeout(blurTimer));
+
+  const block = (e) => {
+    e.preventDefault();
+    state.events.copy_paste += 1;
+    showMsg("⚠️ Test zamanı kopyalama/yapışdırma qadağandır.");
+    publish();
+  };
+  pd.addEventListener("copy", block);
+  pd.addEventListener("paste", block);
+  pd.addEventListener("cut", block);
+  pd.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  armed = true;
+}
+
+// =====================================================
+// Taymer
+// =====================================================
+function tick() {
+  if (deadlineLocal === null || finished) return;
+  const left = Math.max(0, Math.round((deadlineLocal - Date.now()) / 1000));
+  const m = String(Math.floor(left / 60)).padStart(2, "0");
+  const s = String(left % 60).padStart(2, "0");
+  el("timer").textContent = m + ":" + s;
+  el("timer").className = "timer" + (left <= 60 ? " low" : "");
+  if (left <= 0 && !state.timeout) {
+    state.timeout = true;
+    finished = true;
+    showMsg("⏰ Vaxt bitdi.");
+    publish();
+  }
+}
+
+// =====================================================
+// Kamera
+// =====================================================
+async function startCamera() {
+  el("retry").style.display = "none";
+  state.camera = "pending";
+  refreshChips();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: 640, height: 480, facingMode: "user" },
+      audio: false
+    });
+    const v = el("video");
+    v.srcObject = stream;
+    await v.play();
+    el("camOff").style.display = "none";
+    el("rec").style.display = "block";
+    state.camera = "ok";
+    showMsg("");
+  } catch (err) {
+    state.camera = (err && err.name === "NotAllowedError") ? "denied" : "error";
+    el("camOff").textContent = "Kamera əlçatan deyil";
+    el("retry").style.display = "inline-block";
+    showMsg(
+      state.camera === "denied"
+        ? "Testi davam etdirmək üçün brauzerdə kameraya icazə verin."
+        : "Kamera tapılmadı. Kameranı qoşub yenidən yoxlayın."
+    );
+  }
+  refreshChips();
+  publish();
+  return state.camera === "ok";
+}
+
+el("retry").addEventListener("click", async () => {
+  if (await startCamera()) startMonitoring();
+});
+
+// =====================================================
+// AI monitorinq (MediaPipe Face Landmarker)
+// =====================================================
+let landmarker = null;
+let monitoringStarted = false;
+
+async function loadLandmarker() {
+  const { FaceLandmarker, FilesetResolver } = await import("./vision_bundle.js");
+  const wasmBase = new URL("./wasm", window.location.href).href;
+  const fileset = await FilesetResolver.forVisionTasks(wasmBase);
+  const options = (delegate) => ({
+    baseOptions: { modelAssetPath: args.model_url, delegate: delegate },
+    runningMode: "VIDEO",
+    numFaces: 3,
+    outputFaceBlendshapes: true,
+    outputFacialTransformationMatrixes: false,
+  });
+  try {
+    return await FaceLandmarker.createFromOptions(fileset, options("GPU"));
+  } catch (e) {
+    return await FaceLandmarker.createFromOptions(fileset, options("CPU"));
+  }
+}
+
+// Epizod izləyiciləri: eyni hadisə yalnız davam edib bitəndən sonra təkrar sayılır
+const ep = {
+  look_away: { since: null, active: false, okSince: null },
+  no_face: { since: null, active: false, okSince: null },
+  multi_face: { since: null, active: false, okSince: null },
+};
+const TH = {
+  look_away_ms: 2000,
+  no_face_ms: 3000,
+  multi_face_ms: 1000,
+  recover_ms: 1000,
+  talk_window_ms: 2500,
+  talk_cooldown_ms: 6000,
+};
+
+function updateEpisode(kind, condition, now, needMs) {
+  const e = ep[kind];
+  if (condition) {
+    e.okSince = null;
+    if (e.since === null) e.since = now;
+    if (!e.active && now - e.since >= needMs) {
+      e.active = true;
+      recordEvent(kind);
+    }
+  } else {
+    e.since = null;
+    if (e.active) {
+      if (e.okSince === null) e.okSince = now;
+      if (now - e.okSince >= TH.recover_ms) e.active = false;
+    }
+  }
+}
+
+const jawBuf = [];
+let lastTalk = 0;
+
+function blend(result, name) {
+  const cats = result.faceBlendshapes && result.faceBlendshapes[0]
+    ? result.faceBlendshapes[0].categories : [];
+  for (const c of cats) if (c.categoryName === name) return c.score;
+  return 0;
+}
+
+function analyze(result, now) {
+  const faces = result.faceLandmarks ? result.faceLandmarks.length : 0;
+
+  updateEpisode("no_face", faces === 0, now, TH.no_face_ms);
+  updateEpisode("multi_face", faces > 1, now, TH.multi_face_ms);
+
+  if (faces !== 1) {
+    updateEpisode("look_away", false, now, TH.look_away_ms);
+    return;
+  }
+
+  const lm = result.faceLandmarks[0];
+  // Başın üfüqi dönməsi: burnun ucunun (1) yanaqlar (234, 454) arasındakı mövqeyi
+  const left = lm[234], right = lm[454], nose = lm[1];
+  const width = Math.abs(right.x - left.x) || 1e-6;
+  const yawRatio = (nose.x - Math.min(left.x, right.x)) / width; // ~0.5 düz baxış
+  // Başın şaquli əyilməsi: burnun alın (10) və çənə (152) arasındakı mövqeyi
+  const top = lm[10], chin = lm[152];
+  const height = Math.abs(chin.y - top.y) || 1e-6;
+  const pitchRatio = (nose.y - top.y) / height; // ~0.55-0.6 düz baxış
+
+  const eyesSide = Math.max(
+    blend(result, "eyeLookOutLeft") + blend(result, "eyeLookInRight"),
+    blend(result, "eyeLookInLeft") + blend(result, "eyeLookOutRight")
+  ) / 2;
+  const eyesUp = (blend(result, "eyeLookUpLeft") + blend(result, "eyeLookUpRight")) / 2;
+
+  const lookingAway =
+    yawRatio < 0.30 || yawRatio > 0.70 ||
+    pitchRatio < 0.40 || pitchRatio > 0.78 ||
+    eyesSide > 0.65 || eyesUp > 0.65;
+
+  updateEpisode("look_away", lookingAway, now, TH.look_away_ms);
+
+  // Danışıq: ağzın qısa müddətdə dəfələrlə açılıb-bağlanması
+  jawBuf.push({ t: now, v: blend(result, "jawOpen") });
+  while (jawBuf.length && now - jawBuf[0].t > TH.talk_window_ms) jawBuf.shift();
+  if (jawBuf.length >= 8 && now - lastTalk > TH.talk_cooldown_ms) {
+    const vals = jawBuf.map((x) => x.v);
+    const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const sd = Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length);
+    let crossings = 0;
+    for (let i = 1; i < vals.length; i++) {
+      if ((vals[i - 1] - mean) * (vals[i] - mean) < 0) crossings++;
+    }
+    if (sd > 0.06 && Math.max(...vals) > 0.22 && crossings >= 4) {
+      lastTalk = now;
+      recordEvent("talking");
+    }
+  }
+}
+
+async function startMonitoring() {
+  if (monitoringStarted || state.camera !== "ok") return;
+  monitoringStarted = true;
+  try {
+    landmarker = await loadLandmarker();
+    state.monitor = "ok";
+  } catch (e) {
+    console.warn("MediaPipe yüklənmədi:", e);
+    state.monitor = "unavailable";
+  }
+  refreshChips();
+  publish();
+  if (!landmarker) return;
+
+  const v = el("video");
+  let lastRun = 0;
+  const loop = () => {
+    if (finished) return;
+    const now = performance.now();
+    if (now - lastRun >= 200 && v.readyState >= 2) {
+      lastRun = now;
+      try {
+        analyze(landmarker.detectForVideo(v, now), now);
+      } catch (e) { /* bir kadrın xətası testi dayandırmasın */ }
+    }
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+
+// =====================================================
+// Başlanğıc
+// =====================================================
+async function init() {
+  const offset = args.server_now_ms - Date.now();
+  deadlineLocal = args.deadline_ms - offset;
+  tick();
+  setInterval(tick, 1000);
+
+  const camOk = await startCamera();
+  // İcazə pəncərəsi bağlandıqdan sonra nəzarəti aktivləşdir
+  setTimeout(armLeaveDetection, 2500);
+  if (camOk) startMonitoring();
+}
+
+window.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || data.type !== "streamlit:render") return;
+  args = data.args;
+  if (!initialized) {
+    initialized = true;
+    init();
+  }
+  setFrameHeight();
+});
+
+sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+setFrameHeight();
+</script>
+</body>
+</html>

@@ -1,8 +1,7 @@
-
-streamlit
+streamlit>=1.40
 pandas
 python-dotenv
 google-genai
 pypdf
-reportlab
 bcrypt
+reportlab  # yalnız seed_demo.py (demo CV-lər) üçün
